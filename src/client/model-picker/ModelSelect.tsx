@@ -53,6 +53,18 @@ import type { ReasoningLevel } from '../../reasoning.ts'
 /** The root menu or a drilled-in list. */
 type Pane = 'root' | 'model' | 'provider' | 'effort'
 
+const PROVIDER_SORT_OPTIONS = {
+  providerSortDefault: null,
+  providerSortInputAsc: { rate: 'promptPerMillion', direction: 1 },
+  providerSortInputDesc: { rate: 'promptPerMillion', direction: -1 },
+  providerSortOutputAsc: { rate: 'completionPerMillion', direction: 1 },
+  providerSortOutputDesc: { rate: 'completionPerMillion', direction: -1 },
+} as const
+
+type ProviderSort = keyof typeof PROVIDER_SORT_OPTIONS
+
+const PROVIDER_SORT_STORAGE_KEY = 'polza.providerSort'
+
 const EFFORT_LABELS = new Map<string, PolzaKey>([
   ['minimal', 'effortMinimal'], ['low', 'effortLow'], ['medium', 'effortMedium'],
   ['high', 'effortHigh'], ['xhigh', 'effortXhigh'], ['max', 'effortMax'],
@@ -84,6 +96,8 @@ export function ModelSelect(
   const [open, setOpen] = useState(false)
   const [pane, setPane] = useState<Pane>('root')
   const [query, setQuery] = useState('')
+  const [providerQuery, setProviderQuery] = useState('')
+  const [providerSort, setProviderSort] = useState<ProviderSort>('providerSortDefault')
   const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null)
   const [effortDraft, setEffortDraft] = useState<string>()
   const [effortDrag, setEffortDrag] = useState<number>()
@@ -101,6 +115,8 @@ export function ModelSelect(
   const rootRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
+  const providerSearchRef = useRef<HTMLInputElement | null>(null)
+  const providerListRef = useRef<HTMLDivElement | null>(null)
   const effortSliderRef = useRef<HTMLInputElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const groupsRef = useRef<HTMLDivElement | null>(null)
@@ -161,7 +177,18 @@ export function ModelSelect(
   const providerLocked = locked || state.pending !== null || !upstream.ready
   const providerPrices = new Map(Object.entries(upstream.prices ?? {}))
   const unofficialProviders = new Set(upstream.unofficial)
-  const showProviderListTitles = unofficialProviders.size > 0 && upstream.selected.length > 0 && availableProviders.length > 0
+  const providerNeedle = providerQuery.trim().toLowerCase()
+  const visibleProviders = availableProviders.filter(provider => provider.toLowerCase().includes(providerNeedle))
+  const sort = PROVIDER_SORT_OPTIONS[providerSort]
+  if (sort !== null) {
+    visibleProviders.sort((left, right) => {
+      const leftRate = providerPrices.get(left)?.[sort.rate] ?? null
+      const rightRate = providerPrices.get(right)?.[sort.rate] ?? null
+      if (leftRate === null) return rightRate === null ? 0 : 1
+      if (rightRate === null) return -1
+      return sort.direction * (leftRate - rightRate)
+    })
+  }
   const reasoning = currentChoice?.model.reasoning
   const routeReasoning = upstream.reasoning !== undefined && upstream.providers.length > 0
     ? new Map(Object.entries(upstream.reasoning))
@@ -276,6 +303,10 @@ export function ModelSelect(
         searchRef.current?.focus()
         return
       }
+      if (pane === 'provider' && providerSearchRef.current !== null && !isMobileDevice()) {
+        providerSearchRef.current.focus()
+        return
+      }
       // The checked row is the value in use; a pane without one opens on its
       // first row.
       const checked = menuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]:not([disabled])')
@@ -305,7 +336,8 @@ export function ModelSelect(
   useEffect(() => {
     if (!open || pane !== 'provider' || !upstream.ready || document.activeElement !== triggerRef.current) return
     const active = menuRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]:not([disabled])')
-    const target = active ?? itemRefs.current.find(item => item !== null && !item.disabled)
+    const target = (!isMobileDevice() ? providerSearchRef.current : null)
+      ?? active ?? itemRefs.current.find(item => item !== null && !item.disabled)
     target?.focus()
   }, [open, pane, upstream.ready])
 
@@ -316,7 +348,7 @@ export function ModelSelect(
     if (!open || pane !== 'provider') return
     const row = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[data-upstream-provider]') ?? [])]
       .find(button => button.dataset.upstreamProvider === provider)
-    row?.focus()
+    ;(row ?? providerSearchRef.current)?.focus()
   }, [open, pane, upstream.saving, upstream.selected])
 
   if (!available) return null
@@ -355,6 +387,17 @@ export function ModelSelect(
   const drill = (next: Pane): void => {
     setQuery('')
     setHighlightedIndex(null)
+    if (next === 'provider') {
+      setProviderQuery('')
+      try {
+        const saved = window.localStorage.getItem(PROVIDER_SORT_STORAGE_KEY)
+        setProviderSort(saved !== null && Object.hasOwn(PROVIDER_SORT_OPTIONS, saved)
+          ? saved as ProviderSort
+          : 'providerSortDefault')
+      } catch {
+        // Keep the current sort when browser storage is unavailable.
+      }
+    }
     paneFocus.current = 'drill'
     setPane(next)
   }
@@ -393,6 +436,14 @@ export function ModelSelect(
       return
     }
     if (!open) return
+    if (pane === 'provider' && event.key === 'Tab') {
+      if (event.target === triggerRef.current && !event.shiftKey && providerSearchRef.current !== null) {
+        event.preventDefault()
+        providerSearchRef.current.focus()
+      }
+      return
+    }
+    if (pane === 'provider' && event.target instanceof HTMLSelectElement) return
     if (pane === 'model' && showSearch && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault()
       if (!busy && visibleModels.length > 0) {
@@ -444,7 +495,12 @@ export function ModelSelect(
     }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
-      moveFocus(event.key === 'ArrowDown' ? 1 : -1)
+      if (event.target === providerSearchRef.current) {
+        const results = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[data-upstream-provider]:not([aria-checked="true"]):not([disabled]):not([aria-disabled="true"])') ?? [])]
+        results.at(event.key === 'ArrowDown' ? 0 : -1)?.focus()
+      } else {
+        moveFocus(event.key === 'ArrowDown' ? 1 : -1)
+      }
     }
   }
 
@@ -612,14 +668,14 @@ export function ModelSelect(
     )
   }
 
-  const renderProviderList = (providers: readonly string[], label: string) => {
+  const renderProviderList = (providers: readonly string[], label: string, showTitle: boolean) => {
     if (providers.length === 0) return null
     const official = providers.filter(provider => !unofficialProviders.has(provider))
     const unofficial = providers.filter(provider => unofficialProviders.has(provider))
     const unofficialLabel = providerT('providerUnofficialGroup')
     return (
       <div className={css.providerList} role="group" aria-label={label}>
-        {showProviderListTitles && <div className={css.providerListTitle} aria-hidden="true">{label}</div>}
+        {showTitle && <div className={css.providerListTitle} aria-hidden="true">{label}</div>}
         {official.map(renderProviderRow)}
         {unofficial.length > 0 && (
           <div className={css.providerUnofficialGroup} role="group" aria-label={unofficialLabel}>
@@ -692,9 +748,10 @@ export function ModelSelect(
           style={pane === 'effort' && polzaModel !== undefined && effortAnchor !== undefined
             ? { ...anchorStyle, right: effortAnchor.right, bottom: effortAnchor.bottom }
             : anchorStyle}
-          role={pane === 'model' || (pane === 'effort' && polzaModel !== undefined) ? 'group' : 'menu'}
+          role={pane === 'model' || pane === 'provider' || (pane === 'effort' && polzaModel !== undefined) ? 'group' : 'menu'}
           aria-label={pane === 'provider' ? providerT('provider') : pane === 'effort' ? t('menu.effort') : t('menu.aria')}
           aria-busy={state.status === 'loading' || busy || (pane === 'provider' && upstream.saving)}
+          data-provider-pane={pane === 'provider' ? '' : undefined}
           data-priced-provider-menu={pane === 'provider' && providerPrices.size > 0 ? '' : undefined}
         >
           {pane === 'root' && (
@@ -834,10 +891,54 @@ export function ModelSelect(
                 {upstream.error === 'load' && <button type="button" className={css.retry} onClick={upstream.reload}>{t('retry')}</button>}
               </div>}
               {upstream.status === 'loading' && <div className={css.status} role="status">{providerT('providerLoading')}</div>}
+              {upstream.status === 'idle' && upstream.error !== 'load' && upstream.providers.length > 0 && (
+                <div className={css.providerFilters}>
+                  <Input
+                    ref={providerSearchRef}
+                    className={css.providerSearch}
+                    type="text"
+                    role="searchbox"
+                    aria-label={providerT('providerSearch')}
+                    aria-controls={`${id}-providers`}
+                    placeholder={providerT('providerSearch')}
+                    value={providerQuery}
+                    onChange={event => {
+                      setProviderQuery(event.target.value)
+                      if (providerListRef.current !== null) providerListRef.current.scrollTop = 0
+                    }}
+                  />
+                  {providerPrices.size > 0 && (
+                    <select
+                      className={css.providerSort}
+                      aria-label={providerT('providerSort')}
+                      aria-controls={`${id}-providers`}
+                      value={providerSort}
+                      onChange={event => {
+                        const next = event.target.value as ProviderSort
+                        setProviderSort(next)
+                        try {
+                          window.localStorage.setItem(PROVIDER_SORT_STORAGE_KEY, next)
+                        } catch {
+                          // The sort still applies to the current picker.
+                        }
+                        if (providerListRef.current !== null) providerListRef.current.scrollTop = 0
+                      }}
+                    >
+                      {Object.keys(PROVIDER_SORT_OPTIONS).map(key => (
+                        <option key={key} value={key}>{providerT(key as ProviderSort)}</option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              )}
               {providerPrices.size > 0 && <div className={css.providerPriceHeading}>{providerT('providerPriceUnit')}</div>}
-              <div className={clsx(css.groups, 'scrollable')} data-reorder={upstream.selected.length > 1 ? '' : undefined}>
-                {renderProviderList(upstream.selected, providerT('providerSelected'))}
-                {renderProviderList(availableProviders, providerT('providerAvailable'))}
+              <div ref={providerListRef} id={`${id}-providers`} role="menu" aria-label={providerT('provider')}
+                className={clsx(css.groups, 'scrollable')} data-reorder={upstream.selected.length > 1 ? '' : undefined}>
+                {renderProviderList(upstream.selected, providerT('providerSelected'), true)}
+                {renderProviderList(visibleProviders, providerT('providerAvailable'), upstream.selected.length > 0)}
+                {providerNeedle !== '' && visibleProviders.length === 0 && (
+                  <div className={css.empty} role="status">{providerT('providerSearchEmpty')}</div>
+                )}
                 <button ref={itemRef()} type="button" role="menuitemradio"
                   aria-checked={upstream.selected.length === 0} className={css.option}
                   disabled={providerLocked} aria-disabled={upstream.saving || undefined}
