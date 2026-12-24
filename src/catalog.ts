@@ -113,7 +113,9 @@ export class PolzaCatalogStore {
   async start(): Promise<void> {
     const cached = await this.readCache()
     if (cached !== undefined) {
-      this.fetchedAt = Date.parse(cached.fetchedAt) || 0
+      // Keep displaying older snapshots while fetching the explicit modality fields.
+      this.fetchedAt = cached.models.every(model => typeof model.hasExplicitTextIO === 'boolean')
+        ? Date.parse(cached.fetchedAt) || 0 : 0
       this.publish(cached.models)
     }
     await this.refresh()

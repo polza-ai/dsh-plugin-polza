@@ -3,12 +3,14 @@ import type { CatalogRow, PolzaState } from '../http-api.ts'
 import type { SessionSpend } from '../spend.ts'
 import type { PolzaPrefs } from '../prefs.ts'
 import type { PolzaProviderPrice } from '../contract.ts'
+import type { PingResult } from '../ping.ts'
 import type { ReasoningLevel } from '../reasoning.ts'
 
 export type { CatalogRow, PolzaState, PolzaPrefs }
 export type SpendView = SessionSpend & { cacheHitRate: number | null }
 export interface ModelProviders {
   providers: string[]
+  pingProviders?: string[]
   prices?: Record<string, PolzaProviderPrice>
   unofficial?: string[]
   supportsReasoning?: boolean
@@ -19,9 +21,10 @@ function url(path: string): string {
   return new URL(`api/polza/${path}`, document.baseURI).href
 }
 
-async function call<T>(path: string, init?: { method?: 'GET' | 'POST'; body?: unknown }): Promise<T> {
+async function call<T>(path: string, init?: { method?: 'GET' | 'POST'; body?: unknown; signal?: AbortSignal }): Promise<T> {
   const response = await fetch(url(path), {
     method: init?.method ?? 'GET',
+    ...init?.signal === undefined ? {} : { signal: init.signal },
     headers: init?.body === undefined ? { accept: 'application/json' } : { accept: 'application/json', 'content-type': 'application/json' },
     ...init?.body === undefined ? {} : { body: JSON.stringify(init.body) },
   })
@@ -136,9 +139,21 @@ export class PolzaStore {
     return call<ModelProviders>(`model-providers?model=${encodeURIComponent(model)}`)
   }
 
-  async saveModelProviders(model: string, providers: readonly string[]): Promise<void> {
+  ping(model: string, provider: string, refresh: boolean, timeoutSec: number, signal: AbortSignal): Promise<PingResult> {
+    return call<PingResult>('ping', { method: 'POST', body: { model, provider, refresh, timeoutSec }, signal })
+  }
+
+  addModelProvider(model: string, add: string): Promise<void> {
+    return this.writeModelProviders(model, { add })
+  }
+
+  saveModelProviders(model: string, providers: readonly string[]): Promise<void> {
+    return this.writeModelProviders(model, { providers })
+  }
+
+  private async writeModelProviders(model: string, body: { add: string } | { providers: readonly string[] }): Promise<void> {
     const { prefs } = await call<{ prefs: PolzaPrefs }>(`model-providers?model=${encodeURIComponent(model)}`, {
-      method: 'POST', body: { providers },
+      method: 'POST', body,
     })
     this.providerRevision += 1
     const state = this.snapshot.state

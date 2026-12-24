@@ -1,3 +1,5 @@
+import { PING_TTL_MS, PING_CONCURRENCY, canPingProvider, pingProvider, validPingTimeout } from './ping.ts'
+import type { PingResult } from './ping.ts'
 // HTTP API для клиентской части: /api/polza/* как точные Fetch-маршруты ctx.connection
 // (доверие Host/Origin и cookie-авторизацию владельца проверяет harness до нас).
 import { fetchPolzaAccount } from './account.ts'
@@ -48,6 +50,7 @@ export interface CatalogRow {
   contextLength: number | null
   reasoning: boolean
   image: boolean
+  pingText: boolean
   fz152: boolean
   tools: boolean
   icon: string
@@ -66,6 +69,7 @@ function row(model: PolzaCatalogModel): CatalogRow {
     contextLength: model.contextLength,
     reasoning: thinkingLevelMap(model) !== undefined,
     image: model.inputModalities.includes('image'),
+    pingText: model.hasExplicitTextIO === true && model.hasRequestPrice !== true,
     fz152: model.fz152Compliant,
     tools: model.supportsTools,
     icon: model.iconSlug ?? model.vendor,
@@ -97,6 +101,9 @@ export class PolzaApi {
   private login: { pending: boolean; url: string | null; error: string | null; cancel?: () => void } = { pending: false, url: null, error: null }
   private account: { key: string; at: number; value: PolzaAccount } | undefined
   private alert: BillingAlert | null = null
+  private readonly pingCache = new Map<string, { result: PingResult; expiresAt: number }>()
+  private readonly pings = new Set<string>()
+  private pingKey: string | undefined
 
   reportBilling(alert: BillingAlert): void {
     this.alert = alert
@@ -213,6 +220,53 @@ export class PolzaApi {
     return this.deps.catalog.current().map(row)
   }
 
+  async ping(model: string, provider: string, refresh: boolean, timeoutSec: number, signal: AbortSignal): Promise<PingResult> {
+    signal.throwIfAborted()
+    await this.deps.catalog.refresh()
+    signal.throwIfAborted()
+    const entry = this.deps.catalog.get(model)
+    if (entry?.hasExplicitTextIO !== true || entry.hasRequestPrice === true) {
+      throw new Error('Требуется явная поддержка текста на входе и выходе')
+    }
+    const route = (await this.deps.catalog.loadProviders(model)).find(item => item.name === provider)
+    if (route === undefined || !canPingProvider(route)) throw new Error('Проверка этого провайдера недоступна')
+    signal.throwIfAborted()
+    const apiKey = await this.deps.currentKey()
+    if (!apiKey) throw new Error('Подключите ключ Пользы')
+    signal.throwIfAborted()
+    const baseUrl = await this.deps.endpoints.apiBase(apiKey)
+    signal.throwIfAborted()
+
+    if (this.pingKey !== apiKey) {
+      this.pingCache.clear()
+      this.pingKey = apiKey
+    }
+    const key = JSON.stringify([baseUrl, model, provider, timeoutSec])
+    const target = JSON.stringify([baseUrl, model, provider])
+    const now = Date.now()
+    for (const [id, value] of this.pingCache) if (value.expiresAt <= now) this.pingCache.delete(id)
+    const cached = this.pingCache.get(key)
+    if (!refresh && cached !== undefined) return cached.result
+    if (this.pings.has(target) || this.pings.size >= PING_CONCURRENCY) {
+      throw new Error('Дождитесь завершения текущих проверок')
+    }
+
+    this.pings.add(target)
+    try {
+      const result = await pingProvider({ baseUrl, apiKey, model, provider, timeoutSec, signal })
+      if (this.pingKey === apiKey) {
+        if (this.pingCache.size >= 256) {
+          const oldest = this.pingCache.keys().next()
+          if (!oldest.done) this.pingCache.delete(oldest.value)
+        }
+        this.pingCache.set(key, { result, expiresAt: Date.now() + PING_TTL_MS })
+      }
+      return result
+    } finally {
+      this.pings.delete(target)
+    }
+  }
+
   /** Точные Fetch-маршруты для ctx.connection.fetch (доверие и авторизацию проверяет harness). */
   routes(): PolzaRoute[] {
     const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
@@ -249,12 +303,21 @@ export class PolzaApi {
           return json({
             providers: entries.map(({ name }) => name),
             prices: Object.fromEntries(entries.flatMap(({ name, price }) => price === null ? [] : [[name, price]])),
+            pingProviders: entries.filter(canPingProvider).map(entry => entry.name),
             unofficial: entries.filter(entry => entry.unofficial).map(({ name }) => name),
             supportsReasoning: this.deps.catalog.get(model)?.supportsReasoning === true || entries.some(entry => entry.supportsReasoning),
             reasoning: Object.fromEntries(entries.map(({ name, reasoningLevels }) => [name, reasoningLevels])),
           })
         }
-        const providers = (await body(request))['providers']
+        const raw = await body(request)
+        if (typeof raw['add'] === 'string') {
+          const provider = raw['add']
+          if (!(await this.deps.catalog.loadProviders(model)).some(entry => entry.name === provider)) {
+            return json({ error: 'Провайдер недоступен для этой модели' }, 400)
+          }
+          return json({ prefs: await this.deps.prefs.addModelProvider(model, provider) })
+        }
+        const providers = raw['providers']
         if (!Array.isArray(providers) || !providers.every((name: unknown): name is string =>
           typeof name === 'string' && name.trim() !== '') || new Set(providers).size !== providers.length) {
           return json({ error: 'Ожидался список уникальных провайдеров' }, 400)
@@ -283,6 +346,16 @@ export class PolzaApi {
       }) },
       { path: `${API_PREFIX}/icons`, methods: ['GET'], fetch: guard(async () => json({ models: await this.pickerIcons() })) },
       { path: `${API_PREFIX}/catalog`, methods: ['GET'], fetch: guard(async () => json({ models: await this.catalogRows() })) },
+      { path: `${API_PREFIX}/ping`, methods: ['POST'], fetch: guard(async request => {
+        const raw = await body(request)
+        const model = polzaModelSlugSchema.parse(raw['model'])
+        const provider = raw['provider']
+        const timeoutSec = raw['timeoutSec']
+        if (typeof provider !== 'string' || provider.trim() === '' || provider.length > 200 || !validPingTimeout(timeoutSec)) {
+          return json({ error: 'Укажите провайдера и таймаут от 1 до 120 секунд' }, 400)
+        }
+        return json(await this.ping(model, provider, raw['refresh'] === true, timeoutSec, request.signal))
+      }) },
       { path: `${API_PREFIX}/models`, methods: ['POST'], fetch: guard(async request => json({ models: await this.deps.whitelist.save((await body(request))['models']) })) },
     ]
   }

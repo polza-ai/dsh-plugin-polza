@@ -38,6 +38,7 @@ export interface PolzaModelProvider {
   name: string;
   price: PolzaProviderPrice | null;
   unofficial: boolean;
+  hasRequestPrice?: boolean;
   reasoningLevels: ReasoningLevel[];
   supportsReasoning: boolean;
 }
@@ -58,6 +59,8 @@ export interface PolzaCatalogModel {
   reasoningDefaultEnabled?: boolean;
   pricing: PolzaModelPricing | null;
   inputModalities: string[];
+  hasExplicitTextIO?: boolean;
+  hasRequestPrice?: boolean;
   supportsTools: boolean;
   fz152Compliant: boolean;
   /** Слаг иконки провайдера на icons.polza.ai. */
@@ -80,6 +83,8 @@ const pricingSchema = z
     input_cache_read_per_million: decimalStringSchema.nullish(),
     input_cache_write_per_million: decimalStringSchema.nullish(),
     currency: z.string().nullish(),
+    per_request: decimalStringSchema.nullish(),
+    request: decimalStringSchema.nullish(),
   })
   .passthrough();
 
@@ -121,7 +126,7 @@ function reasoningFromProvider(
 const modelProviderSchema = z.object({
   name: z.string().min(1),
   is_unofficial: z.boolean().nullish().catch(null),
-  pricing: pricingSchema.pick({ prompt_per_million: true, completion_per_million: true, input_cache_read_per_million: true, input_cache_write_per_million: true, currency: true }).nullish().catch(null),
+  pricing: pricingSchema.pick({ prompt_per_million: true, completion_per_million: true, input_cache_read_per_million: true, input_cache_write_per_million: true, currency: true, per_request: true, request: true }).nullish().catch(null),
   reasoning: reasoningSchema.catch(null),
   capabilities: reasoningCapabilitiesSchema,
   supported_parameters: z.array(z.string()).nullish().catch(null),
@@ -153,6 +158,7 @@ export function parsePolzaModelProviders(raw: unknown): PolzaModelProvider[] {
       name, price: previous?.price ?? price,
       unofficial: previous?.unofficial === true || is_unofficial === true,
       reasoningLevels: previous?.reasoningLevels.length ? previous.reasoningLevels : reasoningLevels,
+      ...((pricing?.per_request ?? 0) > 0 || (pricing?.request ?? 0) > 0 || previous?.hasRequestPrice === true ? { hasRequestPrice: true } : {}),
       supportsReasoning: previous?.supportsReasoning === true || supported || reasoningLevels.length > 0,
     });
   }
@@ -172,7 +178,7 @@ const catalogEntrySchema = z
     icon_provider_slug: z.string().nullish(),
     reasoning: reasoningSchema.catch(null),
     architecture: z
-      .object({ input_modalities: z.array(z.string()).nullish() })
+      .object({ input_modalities: z.array(z.string()).nullish(), output_modalities: z.array(z.string()).nullish() })
       .passthrough()
       .nullish(),
     top_provider: z
@@ -243,6 +249,8 @@ export function parsePolzaCatalogEntry(raw: unknown): PolzaCatalogModel | null {
     reasoningMandatory,
     pricing: toPricing(model.top_provider?.pricing),
     inputModalities: model.architecture?.input_modalities ?? ["text"],
+    hasExplicitTextIO: model.architecture?.input_modalities?.includes('text') === true && model.architecture.output_modalities?.includes('text') === true,
+    ...((model.top_provider?.pricing?.request ?? 0) > 0 || (model.top_provider?.pricing?.per_request ?? 0) > 0 ? { hasRequestPrice: true } : {}),
     supportsTools: supportedParameters.includes("tools"),
     fz152Compliant: model.is_fz152_compliant || model.top_provider?.is_fz152_compliant === true,
     storesInRussia: model.stores_data_in_russia || model.top_provider?.stores_data_in_russia === true,

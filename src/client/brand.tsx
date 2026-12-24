@@ -97,6 +97,13 @@ export const CSS = `
 .pz-spinner{width:16px;height:16px;border-radius:50%;border:2px solid var(--dsw-alias-border-l3);border-top-color:#6FA30C;animation:pz-spin .9s linear infinite;flex:none}
 @keyframes pz-spin{to{transform:rotate(360deg)}}
 .pz-ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pz-ping-dot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none;vertical-align:middle}
+.pz-ping-dot.fast{background:var(--dsw-alias-state-success-primary,#6FA30C)}
+.pz-ping-dot.slow{background:var(--dsw-alias-state-warning-primary,#E5A000)}
+.pz-ping-dot.dead{background:var(--dsw-alias-state-error-primary,#E5484D)}
+.pz-ping-timeout{width:72px}
+.pz-ping-names{display:flex;flex-wrap:wrap;gap:6px}
+.pz-ping-name{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);font:var(--dsw-font-xxs-12)}
 .pz-check{width:16px;height:16px;flex:none;margin:0;accent-color:#6FA30C;cursor:pointer}
 [data-provider-id="polza"][data-pz-icon]{display:inline-flex;align-items:center;gap:6px}
 `
