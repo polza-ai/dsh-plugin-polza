@@ -12,6 +12,7 @@ import type { PolzaIconStore } from './icons.ts'
 import { cacheHitRate } from './spend.ts'
 import type { PolzaPrefs, PrefsStore } from './prefs.ts'
 import type { SessionSpend, SpendLedger } from './spend.ts'
+import type { GatewayMetadata } from './gateway-errors.ts'
 import type { BillingAlert } from './billing.ts'
 import type { UpdateResult, UpdateStatus } from './startup-update.ts'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -102,9 +103,12 @@ export class PolzaApi {
     this.account = undefined
   }
 
-  reportUsage(options: GenerateOptions, chunk: StreamChunk): void {
+  reportUsage(options: GenerateOptions, chunk: StreamChunk, metadata: GatewayMetadata): void {
     if (chunk.type !== 'usage' || options.sessionId === undefined) return
-    this.deps.spend.record(String(options.sessionId), options.model, this.deps.catalog.get(options.model), chunk.usage)
+    const model = this.deps.catalog.get(options.model)
+    const provider = this.deps.catalog.currentProviders(options.model)?.find(entry => entry.name === metadata.provider)
+    const usage = { ...chunk.usage, ...(metadata.reasoningTokens === undefined ? {} : { reasoningTokens: metadata.reasoningTokens }) }
+    this.deps.spend.record(String(options.sessionId), options.model, model, usage, provider)
     // Успешный вызов снимает старое предупреждение о деньгах.
     this.alert = null
   }
@@ -246,6 +250,7 @@ export class PolzaApi {
             providers: entries.map(({ name }) => name),
             prices: Object.fromEntries(entries.flatMap(({ name, price }) => price === null ? [] : [[name, price]])),
             unofficial: entries.filter(entry => entry.unofficial).map(({ name }) => name),
+            supportsReasoning: this.deps.catalog.get(model)?.supportsReasoning === true || entries.some(entry => entry.supportsReasoning),
             reasoning: Object.fromEntries(entries.map(({ name, reasoningLevels }) => [name, reasoningLevels])),
           })
         }
@@ -264,6 +269,12 @@ export class PolzaApi {
         return json({ prefs })
       }) },
       { path: `${API_PREFIX}/spend`, methods: ['GET'], fetch: guard(async request => json({ spend: this.spendOf(new URL(request.url).searchParams.get('session') ?? '') })) },
+      { path: `${API_PREFIX}/spend/reset`, methods: ['POST'], fetch: guard(async request => {
+        const session = (await body(request))['session']
+        if (typeof session !== 'string' || session.trim() === '') return json({ error: 'Укажите сессию' }, 400)
+        await this.deps.spend.reset(session)
+        return json({ ok: true })
+      }) },
       { path: `${API_PREFIX}/icon`, methods: ['GET'], fetch: guard(async (request) => {
         const svg = await this.deps.icons.resolve(new URL(request.url).searchParams.get('slug') ?? '')
         return svg === undefined

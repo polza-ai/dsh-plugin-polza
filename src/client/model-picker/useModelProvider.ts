@@ -36,6 +36,7 @@ export function useModelProvider(
     providers: loaded ? list.data.providers : EMPTY,
     prices: loaded ? list.data.prices : undefined,
     unofficial: loaded ? list.data.unofficial : undefined,
+    supportsReasoning: loaded && list.data.supportsReasoning === true,
     reasoning: loaded ? list.data.reasoning : undefined,
     status: loaded || loadFailed ? 'idle' : 'loading',
     error: saveError !== undefined && saveError === model ? 'save' : loadFailed ? 'load' : null,

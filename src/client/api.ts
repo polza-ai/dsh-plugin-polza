@@ -11,6 +11,7 @@ export interface ModelProviders {
   providers: string[]
   prices?: Record<string, PolzaProviderPrice>
   unofficial?: string[]
+  supportsReasoning?: boolean
   reasoning?: Record<string, ReasoningLevel[]>
 }
 
@@ -115,6 +116,10 @@ export class PolzaStore {
 
   async spend(sessionId: string): Promise<SpendView | null> {
     return (await call<{ spend: SpendView | null }>(`spend?session=${encodeURIComponent(sessionId)}`)).spend
+  }
+
+  async resetSpend(sessionId: string): Promise<void> {
+    await call('spend/reset', { method: 'POST', body: { session: sessionId } })
   }
 
   async savePrefs(patch: Partial<PolzaPrefs>): Promise<void> {

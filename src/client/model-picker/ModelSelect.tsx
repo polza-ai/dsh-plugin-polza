@@ -198,7 +198,7 @@ export function ModelSelect(
     ? upstream.selected.filter(provider => !routeReasoning.get(provider)?.includes('off'))
     : []
   const showEffort = reasoning !== undefined || (polzaModel !== undefined
-    && ((levels?.length ?? 0) > 0 || offBlockers.length > 0 || state.current?.reasoningEffort !== undefined))
+    && (upstream.supportsReasoning || (levels?.length ?? 0) > 0 || offBlockers.length > 0 || state.current?.reasoningEffort !== undefined))
   const visibleEfforts = levels !== undefined ? levels.map(effort => ({
     id: effort,
     name: reasoning?.efforts.find(level => level.id === effort)?.name ?? effort.charAt(0).toUpperCase() + effort.slice(1),
@@ -622,7 +622,7 @@ export function ModelSelect(
     const index = upstream.selected.indexOf(provider)
     const selected = index >= 0
     const price = providerPrices.get(provider)
-    const rates = price === undefined ? undefined : `${formatProviderRate(price.promptPerMillion)} / ${formatProviderRate(price.completionPerMillion)}`
+    const rates = price === undefined ? undefined : `${formatProviderRate(price.promptPerMillion)} / ${formatProviderRate(price.cacheReadPerMillion ?? null)} / ${formatProviderRate(price.completionPerMillion)}`
     const label = [provider]
     if (unofficialProviders.has(provider)) label.push(providerT('providerUnofficial'))
     if (rates !== undefined) label.push(`${providerT('providerPriceUnit')}: ${rates}`)
@@ -1046,7 +1046,9 @@ export function ModelSelect(
                   <div className={css.effortUnavailable}>{unavailableOff.disabledReason}</div>
                 )}
                 {effortChoices.length === 0 && <div className={css.empty}>{t('empty.efforts')}</div>}
-                {polzaModel === undefined && effortChoices.map(level => (
+                {effortChoices.filter(level => polzaModel === undefined ||
+                  (effortSteps.length === 1 && level.effort === undefined && state.current?.reasoningEffort !== undefined)
+                ).map(level => (
                       <button
                         ref={itemRef()}
                         type="button"

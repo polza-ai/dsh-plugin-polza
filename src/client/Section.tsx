@@ -108,7 +108,7 @@ function AccountCard({ t, store, state }: { t: T; store: PolzaStore; state: Polz
           <span className="pz-dim">{t('spentToday', { amount: formatRub(key?.usageDaily ?? 0) })}</span>
         </div>
       </div>
-      {account?.errors.length ? <div className="pz-error">{account.errors.join(' · ')}</div> : null}
+      {account?.errors.length ? <div className="pz-error">{t('accountLoadError')}</div> : null}
     </div>
   )
 }

@@ -18,13 +18,28 @@ describe('catalog → pi-ai model', () => {
     })
     expect(model && thinkingLevelMap(model)).toMatchObject({ off: 'none', low: 'low', medium: null, max: 'max' })
   })
-  it('reads reasoning without an explicit effort list as low/medium/high', () => {
+  it('leaves reasoning without an explicit effort list on the provider default', () => {
     const model = toPiModel(byId('anthropic/claude-sonnet-5.5'), 'polza', 'https://polza.ai/api/v1')
-    expect(model.reasoning).toBe(true)
-    expect(model.thinkingLevelMap).toEqual({ off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: null, max: null })
+    expect(model.reasoning).toBe(false)
+    expect(model.thinkingLevelMap).toBeUndefined()
     expect(model.input).toEqual(['text', 'image'])
     expect(model.contextWindow).toBe(1_000_000)
     expect(model.compat).toMatchObject({ thinkingFormat: 'openrouter', maxTokensField: 'max_tokens', cacheControlFormat: 'anthropic' })
+  })
+
+  it('does not expose model levels when loaded providers have no known levels', () => {
+    const model = toPiModel(byId('openai/gpt-6.1-terra'), 'polza', 'https://polza.ai/api/v1', [])
+    expect(model.reasoning).toBe(false)
+    expect(model.thinkingLevelMap).toBeUndefined()
+  })
+
+  it('keeps explicit model-wide mandatory reasoning when only the provider lists levels', () => {
+    const model = parsePolzaCatalogEntry({
+      id: 'vendor/fixture',
+      reasoning: { mandatory: true },
+      top_provider: { capabilities: { reasoning_effort: { status: 'supported', values: ['none', 'low'] } } },
+    })
+    expect(model && thinkingLevelMap(model)).toMatchObject({ off: null, low: 'low' })
   })
 
   it('keeps xhigh/max when the catalog lists them and refuses off on mandatory reasoning', () => {

@@ -26,6 +26,7 @@ import { INVALID_CREDENTIAL_CODE, LlmError, resolveImageAttachmentAccess } from 
 import type { GenerateOptions, LlmModelInfo, PreparedAdapterCall, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { BillingAlert } from './billing.ts'
 import { withGatewayErrors } from './gateway-errors.ts'
+import type { GatewayMetadata } from './gateway-errors.ts'
 import { providerReasoningLevels } from './provider-reasoning.ts'
 import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-fs'
@@ -92,7 +93,7 @@ class PolzaAdapter extends PiAiAdapter {
     private readonly hooks: {
       loadProviders: (model: string) => Promise<unknown>
       billing: (alert: BillingAlert) => void
-      usage: (options: GenerateOptions, chunk: StreamChunk) => void
+      usage: (options: GenerateOptions, chunk: StreamChunk, metadata: GatewayMetadata) => void
       chatRoute: () => Promise<ChatRoute>
     },
   ) {
@@ -104,10 +105,7 @@ class PolzaAdapter extends PiAiAdapter {
     return (async function* () {
       const route = await hooks.chatRoute()
       options.signal?.throwIfAborted()
-      for await (const chunk of withGatewayErrors(inner, hooks.billing, options.reasoningEffort, route)) {
-        if (chunk.type === 'usage') hooks.usage(options, chunk)
-        yield chunk
-      }
+      yield* withGatewayErrors(inner, hooks.billing, options.reasoningEffort, route, (chunk, metadata) => hooks.usage(options, chunk, metadata))
     })()
   }
 
@@ -278,7 +276,7 @@ export function apply(ctx: Context, config: Config): void {
       ? catalog.loadProviders(model).catch(() => undefined)
       : Promise.resolve(),
     billing: (alert) => { api.reportBilling(alert) },
-    usage: (options, chunk) => { api.reportUsage(options, chunk) },
+    usage: (options, chunk, metadata) => { api.reportUsage(options, chunk, metadata) },
     chatRoute: async () => {
       const key = await currentKey()
       return key === undefined ? { baseUrl: inferenceUrl } : endpoints.chatRoute(key)

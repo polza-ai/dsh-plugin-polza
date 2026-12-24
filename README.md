@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@polza-ai/dsh-plugin-polza"><img src="https://img.shields.io/npm/v/@polza-ai/dsh-plugin-polza?color=6FA30C&label=npm" alt="npm"></a>
-  <img src="https://img.shields.io/badge/DeepSeek%20Harness-0.2-0C0E12" alt="DeepSeek Harness 0.2">
+  <img src="https://img.shields.io/badge/DeepSeek%20Harness-0.2%20%7C%200.3%20RC-0C0E12" alt="DeepSeek Harness 0.2 / 0.3 RC">
   <img src="https://img.shields.io/badge/license-MIT-lightgrey" alt="MIT">
 </p>
 
@@ -118,7 +118,7 @@ Kling, Veo. Результат появляется в чате, файлы со
 | `/polza catalog <поиск>` | поиск по каталогу Пользы |
 
 ## Совместимость
-DeepSeek Harness 0.2.x. Плагин ежедневно проверяется на новых версиях harness в CI.
+DeepSeek Harness с 0.2.2-rc.1 в линейке 0.2 и релиз-кандидаты 0.3.0. Сборка и тесты используют Harness 0.3.0-rc.5. Точный диапазон установки задан в `engines.dsh`.
 
 ## Лицензия
 MIT © АО «ПОЛЬЗА.АИ»

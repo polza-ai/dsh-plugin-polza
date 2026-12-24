@@ -74,12 +74,22 @@ export const CSS = `
 .pz-pop-anchor:hover .pz-pop,.pz-pop-anchor:focus-within .pz-pop{display:block}
 .pz-spend-card{display:flex;flex-direction:column;gap:8px;width:320px;max-width:calc(100vw - 32px);box-sizing:border-box;font:var(--dsw-font-xs-13)}
 .pz-spend-card .pz-dim{color:var(--dsw-alias-label-tertiary)}
+.pz-spend-card .pz-dim a{color:inherit;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px}
+.pz-spend-card .pz-dim a:hover{color:var(--dsw-alias-label-secondary)}
+.pz-spend-title{font-weight:500;color:var(--dsw-alias-label-primary)}
+.pz-spend-divider{height:1px;background:var(--dsw-alias-border-l2);margin:2px 0}
 .pz-spend-grid{display:grid;grid-template-columns:1fr auto;gap:4px 16px}
 .pz-spend-grid span{color:var(--dsw-alias-label-secondary)}
 .pz-spend-grid b{font-weight:500;text-align:right}
 .pz-spend-models{border-top:1px solid var(--dsw-alias-border-l2);padding-top:6px;display:flex;flex-direction:column;gap:2px;color:var(--dsw-alias-label-secondary)}
 .pz-spend-models .pz-row{gap:8px}
 .pz-spend-models b{font-weight:500}
+.pz-spend-group{display:flex;flex-direction:column;gap:2px}
+.pz-spend-group+.pz-spend-group{margin-top:8px}
+.pz-spend-model-title{font-weight:500;color:var(--dsw-alias-label-primary)}
+.pz-spend-provider{padding-left:16px;color:var(--dsw-alias-label-secondary)}
+.pz-reset{margin-top:2px;padding:0;border:0;background:none;color:var(--dsw-alias-label-tertiary);font:inherit;cursor:pointer;text-align:left;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px}
+.pz-reset:hover{color:var(--dsw-alias-label-secondary)}
 .pz-media{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);font:var(--dsw-font-s-14);color:var(--dsw-alias-label-primary)}
 .pz-thumbs{display:flex;gap:8px;flex-wrap:wrap}
 .pz-thumb{max-width:320px;max-height:320px;border-radius:var(--dsw-radius-sm);display:block;object-fit:contain;background:var(--dsw-alias-bg-layer-2)}
