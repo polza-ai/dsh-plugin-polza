@@ -3,7 +3,7 @@ import { updatePolza } from '../src/startup-update.ts'
 
 const name = '@polza-ai/dsh-plugin-polza'
 
-function pluginManager(update: { updatable: boolean } | { update?: 'registry' | 'git' }) {
+function pluginManager(update: { updatable?: boolean; update?: 'registry' | 'git' }) {
   const mocks = {
     listBundles: vi.fn(async () => [{ name, enabled: true, ...update }]),
     listVersions: vi.fn(async () => ({
@@ -17,7 +17,7 @@ function pluginManager(update: { updatable: boolean } | { update?: 'registry' | 
 }
 
 describe('startup update across Harness versions', () => {
-  it.each([{ updatable: true }, { update: 'registry' as const }])(
+  it.each([{ updatable: true }, { update: 'registry' as const }, { update: 'registry' as const, updatable: false }])(
     'updates a registry install described by %j',
     async (bundle) => {
       const { manager, updateBundle } = pluginManager(bundle)
@@ -27,7 +27,7 @@ describe('startup update across Harness versions', () => {
     },
   )
 
-  it.each([{ updatable: false }, {}, { update: 'git' as const }])(
+  it.each([{ updatable: false }, {}, { update: 'git' as const }, { update: 'git' as const, updatable: true }])(
     'keeps auto-update disabled for non-registry installs described by %j',
     async (bundle) => {
       const { manager, listVersions, updateBundle } = pluginManager(bundle)

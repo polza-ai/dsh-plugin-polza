@@ -2,11 +2,13 @@
 import { readFile } from 'node:fs/promises'
 import { writeFileAtomic } from './atomic.ts'
 import { polzaModelSlugSchema } from './contract.ts'
+import { PING_DEFAULT_TIMEOUT_SEC, validPingTimeout } from './ping.ts'
 
 export const DEFAULT_SIDE_MODEL = 'deepseek/deepseek-v4.1-flash-1017'
 
 export interface PolzaPrefs {
   autoUpdate: boolean
+  pingTimeoutSec: number
   /** Модель для заголовков сессий и сжатия контекста; null — та же, что у разговора. */
   sideModel: string | null
   /** Порог «мало денег» в рублях для предупреждения. */
@@ -15,7 +17,7 @@ export interface PolzaPrefs {
   modelProviders: Record<string, readonly string[]>
 }
 
-const DEFAULTS: PolzaPrefs = { autoUpdate: true, sideModel: DEFAULT_SIDE_MODEL, lowBalanceRub: 50, modelProviders: {} }
+const DEFAULTS: PolzaPrefs = { autoUpdate: true, pingTimeoutSec: PING_DEFAULT_TIMEOUT_SEC, sideModel: DEFAULT_SIDE_MODEL, lowBalanceRub: 50, modelProviders: {} }
 
 export class PrefsStore {
   private value: PolzaPrefs = { ...DEFAULTS }
@@ -47,6 +49,14 @@ export class PrefsStore {
     })
   }
 
+  addModelProvider(model: string, provider: string): Promise<PolzaPrefs> {
+    return this.transact(current => {
+      const selected = current.modelProviders[model] ?? []
+      if (selected.includes(provider)) return current
+      return { ...current, modelProviders: { ...current.modelProviders, [model]: [...selected, provider] } }
+    })
+  }
+
   private transact(update: (current: PolzaPrefs) => PolzaPrefs): Promise<PolzaPrefs> {
     const operation = this.pending.then(async () => {
       const next = update(this.value)
@@ -72,6 +82,7 @@ function normalize(raw: Record<string, unknown>): PolzaPrefs {
     }))
     : {}
   return {
+    pingTimeoutSec: validPingTimeout(raw['pingTimeoutSec']) ? raw['pingTimeoutSec'] : DEFAULTS.pingTimeoutSec,
     autoUpdate: typeof raw['autoUpdate'] === 'boolean' ? raw['autoUpdate'] : DEFAULTS.autoUpdate,
     modelProviders,
     sideModel: side === null || side === '' ? null : polzaModelSlugSchema.safeParse(side).success ? side as string : DEFAULTS.sideModel,

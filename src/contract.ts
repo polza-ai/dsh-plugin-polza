@@ -30,13 +30,17 @@ export interface PolzaModelPricing {
 export interface PolzaProviderPrice {
   promptPerMillion: number | null;
   completionPerMillion: number | null;
+  cacheReadPerMillion?: number | null;
+  cacheWritePerMillion?: number | null;
 }
 
 export interface PolzaModelProvider {
   name: string;
   price: PolzaProviderPrice | null;
   unofficial: boolean;
+  hasRequestPrice?: boolean;
   reasoningLevels: ReasoningLevel[];
+  supportsReasoning: boolean;
 }
 
 export interface PolzaCatalogModel {
@@ -51,8 +55,12 @@ export interface PolzaCatalogModel {
   reasoningEfforts: string[] | null;
   /** Модель всегда рассуждает: выключить reasoning нельзя. */
   reasoningMandatory: boolean;
+  reasoningDefaultEffort?: string;
+  reasoningDefaultEnabled?: boolean;
   pricing: PolzaModelPricing | null;
   inputModalities: string[];
+  hasExplicitTextIO?: boolean;
+  hasRequestPrice?: boolean;
   supportsTools: boolean;
   fz152Compliant: boolean;
   /** Слаг иконки провайдера на icons.polza.ai. */
@@ -75,11 +83,15 @@ const pricingSchema = z
     input_cache_read_per_million: decimalStringSchema.nullish(),
     input_cache_write_per_million: decimalStringSchema.nullish(),
     currency: z.string().nullish(),
+    per_request: decimalStringSchema.nullish(),
+    request: decimalStringSchema.nullish(),
   })
   .passthrough();
 
 const reasoningSchema = z.object({
   mandatory: z.boolean().nullish(),
+  default_effort: z.string().nullish().catch(null),
+  default_enabled: z.boolean().nullish().catch(null),
   supported_efforts: z.array(z.string()).nullish(),
 }).nullish();
 
@@ -88,28 +100,36 @@ const reasoningCapabilitiesSchema = z.object({
     status: z.string().nullish(),
     values: z.array(z.string()).nullish(),
   }).nullish().catch(null),
-  reasoning_toggle: z.object({ status: z.string().nullish() }).nullish().catch(null),
 }).nullish().catch(null);
 
 function reasoningFromProvider(
   reasoning: z.infer<typeof reasoningSchema>,
   capabilities: z.infer<typeof reasoningCapabilitiesSchema>,
+  supportedParameters: readonly string[],
 ) {
   const effort = capabilities?.reasoning_effort;
   const listed = reasoning?.supported_efforts;
-  const toggle = capabilities?.reasoning_toggle?.status;
+  const capabilityValues = effort?.status === 'supported' ? effort.values ?? [] : [];
+  // The separate boolean toggle and the effort value "none" are independent.
+  const efforts = listed?.length
+    ? [...listed, ...capabilityValues.filter(value => value.trim().toLowerCase() === 'none')]
+    : capabilityValues;
+  const mandatory = reasoning?.mandatory === true;
   return {
-    efforts: listed?.length ? listed : effort?.status === 'supported' ? effort.values ?? [] : [],
-    mandatory: reasoning?.mandatory === true || toggle === 'ignored' || toggle === 'rejected',
+    efforts,
+    mandatory,
+    supported: mandatory || reasoning?.default_enabled === true || reasoning?.default_effort != null || effort?.status === 'supported' ||
+      supportedParameters.includes('reasoning') || supportedParameters.includes('reasoning_effort'),
   };
 }
 
 const modelProviderSchema = z.object({
   name: z.string().min(1),
   is_unofficial: z.boolean().nullish().catch(null),
-  pricing: pricingSchema.pick({ prompt_per_million: true, completion_per_million: true, currency: true }).nullish().catch(null),
+  pricing: pricingSchema.pick({ prompt_per_million: true, completion_per_million: true, input_cache_read_per_million: true, input_cache_write_per_million: true, currency: true, per_request: true, request: true }).nullish().catch(null),
   reasoning: reasoningSchema.catch(null),
   capabilities: reasoningCapabilitiesSchema,
+  supported_parameters: z.array(z.string()).nullish().catch(null),
 });
 
 export function parsePolzaModelProviders(raw: unknown): PolzaModelProvider[] {
@@ -118,20 +138,28 @@ export function parsePolzaModelProviders(raw: unknown): PolzaModelProvider[] {
   for (const entry of raw) {
     const parsed = modelProviderSchema.safeParse(entry);
     if (!parsed.success) continue;
-    const { name, pricing, reasoning, capabilities, is_unofficial } = parsed.data;
+    const { name, pricing, reasoning, capabilities, is_unofficial, supported_parameters } = parsed.data;
     const previous = providers.get(name);
     const rubles = pricing?.currency == null || pricing.currency.toUpperCase() === "RUB";
     const prompt = rubles ? pricing?.prompt_per_million : null;
     const completion = rubles ? pricing?.completion_per_million : null;
     const promptPerMillion = prompt != null && prompt >= 0 ? prompt : null;
     const completionPerMillion = completion != null && completion >= 0 ? completion : null;
-    const price = promptPerMillion === null && completionPerMillion === null ? null : { promptPerMillion, completionPerMillion };
-    const { efforts, mandatory } = reasoningFromProvider(reasoning, capabilities);
+    const cacheRead = rubles ? pricing?.input_cache_read_per_million : null;
+    const cacheWrite = rubles ? pricing?.input_cache_write_per_million : null;
+    const price = promptPerMillion === null && completionPerMillion === null ? null : {
+      promptPerMillion, completionPerMillion,
+      ...(cacheRead != null && cacheRead >= 0 ? { cacheReadPerMillion: cacheRead } : {}),
+      ...(cacheWrite != null && cacheWrite >= 0 ? { cacheWritePerMillion: cacheWrite } : {}),
+    };
+    const { efforts, mandatory, supported } = reasoningFromProvider(reasoning, capabilities, supported_parameters ?? []);
     const reasoningLevels = declaredReasoningLevels(efforts, mandatory);
     providers.set(name, {
       name, price: previous?.price ?? price,
       unofficial: previous?.unofficial === true || is_unofficial === true,
       reasoningLevels: previous?.reasoningLevels.length ? previous.reasoningLevels : reasoningLevels,
+      ...((pricing?.per_request ?? 0) > 0 || (pricing?.request ?? 0) > 0 || previous?.hasRequestPrice === true ? { hasRequestPrice: true } : {}),
+      supportsReasoning: previous?.supportsReasoning === true || supported || reasoningLevels.length > 0,
     });
   }
   return [...providers.values()];
@@ -150,7 +178,7 @@ const catalogEntrySchema = z
     icon_provider_slug: z.string().nullish(),
     reasoning: reasoningSchema.catch(null),
     architecture: z
-      .object({ input_modalities: z.array(z.string()).nullish() })
+      .object({ input_modalities: z.array(z.string()).nullish(), output_modalities: z.array(z.string()).nullish() })
       .passthrough()
       .nullish(),
     top_provider: z
@@ -176,10 +204,10 @@ export const polzaCatalogResponseSchema = z
 function toPricing(
   raw: z.infer<typeof pricingSchema> | null | undefined,
 ): PolzaModelPricing | null {
-  if (!raw) return null;
+  if (!raw || (raw.currency != null && raw.currency.toUpperCase() !== "RUB")) return null;
   const prompt = raw.prompt_per_million ?? null;
   const completion = raw.completion_per_million ?? null;
-  if (prompt === null || completion === null) return null;
+  if (prompt === null || completion === null || prompt < 0 || completion < 0) return null;
   return {
     promptPerMillion: prompt,
     completionPerMillion: completion,
@@ -194,29 +222,35 @@ export function parsePolzaCatalogEntry(raw: unknown): PolzaCatalogModel | null {
   if (!parsed.success || parsed.data.type !== "chat") return null;
   const model = parsed.data;
   const rootReasoning = model.reasoning;
-  const reasoning = rootReasoning?.supported_efforts?.length
-    ? { efforts: rootReasoning.supported_efforts, mandatory: rootReasoning.mandatory === true }
-    : reasoningFromProvider(model.top_provider?.reasoning ?? rootReasoning, model.top_provider?.capabilities);
+  const supportedParameters = model.top_provider?.supported_parameters ?? [];
+  const reasoning = reasoningFromProvider(
+    rootReasoning?.supported_efforts?.length ? rootReasoning : model.top_provider?.reasoning ?? rootReasoning,
+    model.top_provider?.capabilities,
+    supportedParameters,
+  );
   const efforts = reasoning.efforts.filter(
     (effort) => effort.trim().length > 0,
   );
-  const supportedParameters = model.top_provider?.supported_parameters ?? [];
+  const reasoningMandatory = rootReasoning?.mandatory === true || reasoning.mandatory;
+  const defaultEffort = rootReasoning?.default_effort ?? model.top_provider?.reasoning?.default_effort;
+  const defaultEnabled = rootReasoning?.default_enabled ?? model.top_provider?.reasoning?.default_enabled;
   return {
     id: model.id,
+    ...(defaultEffort == null ? {} : { reasoningDefaultEffort: defaultEffort }),
+    ...(defaultEnabled == null ? {} : { reasoningDefaultEnabled: defaultEnabled }),
     name: model.name || model.id,
     shortDescription: model.short_description?.trim() || null,
     vendor: model.id.split("/")[0] ?? "",
     contextLength: model.context_length ?? model.top_provider?.context_length ?? null,
     maxCompletionTokens:
       model.max_completion_tokens ?? model.top_provider?.max_completion_tokens ?? null,
-    supportsReasoning:
-      efforts.length > 0 ||
-      supportedParameters.includes("reasoning") ||
-      supportedParameters.includes("reasoning_effort"),
+    supportsReasoning: efforts.length > 0 || reasoning.supported || reasoningMandatory || defaultEffort != null || defaultEnabled === true,
     reasoningEfforts: efforts.length > 0 ? efforts : null,
-    reasoningMandatory: reasoning.mandatory,
+    reasoningMandatory,
     pricing: toPricing(model.top_provider?.pricing),
     inputModalities: model.architecture?.input_modalities ?? ["text"],
+    hasExplicitTextIO: model.architecture?.input_modalities?.includes('text') === true && model.architecture.output_modalities?.includes('text') === true,
+    ...((model.top_provider?.pricing?.request ?? 0) > 0 || (model.top_provider?.pricing?.per_request ?? 0) > 0 ? { hasRequestPrice: true } : {}),
     supportsTools: supportedParameters.includes("tools"),
     fz152Compliant: model.is_fz152_compliant || model.top_provider?.is_fz152_compliant === true,
     storesInRussia: model.stores_data_in_russia || model.top_provider?.stores_data_in_russia === true,

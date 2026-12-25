@@ -25,17 +25,17 @@ const minimaxM4Catalog = parsePolzaCatalogEntry({
   reasoning: { mandatory: true, supported_efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
 })
 const gatewayFailures = [
-  { name: 'validation', status: 400, payload: { error: { message: 'Поле temperature должно быть числом' } }, message: 'Поле temperature должно быть числом', code: 'INVALID_REQUEST' },
-  { name: 'authentication', status: 401, payload: { message: `Ключ ${testApiKey} отозван` }, message: 'Ключ [REDACTED] отозван', code: 'POLZA_AUTH' },
-  { name: 'balance', status: 402, payload: { error: { code: 'INSUFFICIENT_BALANCE', message: balanceMessage } }, message: balanceMessage, code: 'POLZA_PAYMENT_REQUIRED', billing: 'balance' },
-  { name: 'key limit', status: 402, payload: { error: { code: 'INSUFFICIENT_BALANCE', message: keyLimitMessage } }, message: keyLimitMessage, code: 'POLZA_PAYMENT_REQUIRED', billing: 'key-limit' },
-  { name: 'policy', status: 403, payload: { error: 'Ключу запрещён доступ к этой модели' }, message: 'Ключу запрещён доступ к этой модели', code: 'POLZA_AUTH' },
-  { name: 'not found', status: 404, payload: { detail: 'Указанный маршрут модели не найден' }, message: 'Указанный маршрут модели не найден', code: 'PI_AI_ERROR' },
-  { name: 'rate limit', status: 429, payload: { error: { message: 'Слишком много запросов. Повторите позже.' } }, message: 'Слишком много запросов. Повторите позже.', code: 'RATE_LIMIT' },
-  { name: 'quota', status: 429, payload: { error: { code: 'QUOTA_EXCEEDED', message: 'Quota exceeded for this model' } }, message: 'Quota exceeded for this model', code: 'POLZA_QUOTA' },
-  { name: 'plain text', status: 503, payload: 'Шлюз временно недоступен', message: 'Шлюз временно недоступен', code: 'SERVER' },
-  { name: 'json error in success response', status: 200, payload: { error: { message: 'Модель не запустилась' } }, message: 'Модель не запустилась' },
-  { name: 'sse', status: 200, stream: true, payload: { error: { message: 'Quota exhausted upstream' } }, message: 'Quota exhausted upstream', code: 'POLZA_QUOTA' },
+  { name: 'validation', status: 400, payload: { error: { message: 'Поле temperature должно быть числом' } }, message: 'Запрос отклонён. Проверьте параметры модели и попробуйте снова.', code: 'INVALID_REQUEST' },
+  { name: 'authentication', status: 401, payload: { message: `Ключ ${testApiKey} отозван` }, message: 'Не удалось авторизоваться. Проверьте ключ API в настройках Пользы.', code: 'POLZA_AUTH' },
+  { name: 'balance', status: 402, payload: { error: { code: 'INSUFFICIENT_BALANCE', message: balanceMessage } }, message: 'Недостаточно средств или исчерпана квота. Пополните баланс или выберите другую модель.', code: 'POLZA_PAYMENT_REQUIRED', billing: 'balance' },
+  { name: 'key limit', status: 402, payload: { error: { code: 'INSUFFICIENT_BALANCE', message: keyLimitMessage } }, message: 'Достигнут лимит ключа. Увеличьте лимит в кабинете Пользы или выберите другую модель.', code: 'POLZA_PAYMENT_REQUIRED', billing: 'key-limit' },
+  { name: 'policy', status: 403, payload: { error: 'Ключу запрещён доступ к этой модели' }, message: 'Не удалось авторизоваться. Проверьте ключ API в настройках Пользы.', code: 'POLZA_AUTH' },
+  { name: 'not found', status: 404, payload: { detail: 'Указанный маршрут модели не найден' }, message: 'Модель не смогла ответить. Попробуйте снова.', code: 'PI_AI_ERROR' },
+  { name: 'rate limit', status: 429, payload: { error: { message: 'Слишком много запросов. Повторите позже.' } }, message: 'Превышен лимит запросов. Подождите немного и попробуйте снова.', code: 'RATE_LIMIT' },
+  { name: 'quota', status: 429, payload: { error: { code: 'QUOTA_EXCEEDED', message: 'Quota exceeded for this model' } }, message: 'Недостаточно средств или исчерпана квота. Пополните баланс или выберите другую модель.', code: 'POLZA_QUOTA' },
+  { name: 'plain text', status: 503, payload: 'Шлюз временно недоступен', message: 'Сервис модели временно недоступен. Попробуйте позже или выберите другую модель.', code: 'SERVER' },
+  { name: 'json error in success response', status: 200, payload: { error: { message: 'Модель не запустилась' } }, message: 'Модель не смогла ответить. Попробуйте снова.' },
+  { name: 'sse', status: 200, stream: true, payload: { error: { message: 'Quota exhausted upstream' } }, message: 'Недостаточно средств или исчерпана квота. Пополните баланс или выберите другую модель.', code: 'POLZA_QUOTA' },
 ]
 const server = createServer((req, res) => {
   let raw = ''
@@ -51,7 +51,10 @@ const server = createServer((req, res) => {
     const failure = gatewayFailures.find(({ name }) => JSON.stringify(body.messages).includes(`gateway-test:${name}:`))
     if (failure !== undefined) {
       const plain = typeof failure.payload === 'string'
-      res.writeHead(failure.status, { 'content-type': failure.stream ? 'text/event-stream' : plain ? 'text/plain' : 'application/json' })
+      res.writeHead(failure.status, {
+        'content-type': failure.stream ? 'text/event-stream' : plain ? 'text/plain' : 'application/json',
+        ...(failure.name === 'authentication' ? { 'x-generation-id': 'gen_fixture12345' } : {}),
+      })
       res.end(failure.stream ? `event: error\ndata: ${JSON.stringify(failure.payload)}\n\n` : plain ? failure.payload : JSON.stringify(failure.payload))
       return
     }
@@ -198,8 +201,8 @@ describe('polza route on PiAiAdapter', () => {
   it('sends explicit levels only to compatible routes and distinguishes Off from provider default', async () => {
     let selected: string[] = []
     const llm = adapter(() => selected, [
-      { name: 'fast', price: null, unofficial: false, reasoningLevels: ['off', 'low', 'high', 'max'] },
-      { name: 'strict', price: null, unofficial: false, reasoningLevels: ['high', 'xhigh'] },
+      { name: 'fast', price: null, unofficial: false, supportsReasoning: true, reasoningLevels: ['off', 'low', 'high', 'max'] },
+      { name: 'strict', price: null, unofficial: false, supportsReasoning: true, reasoningLevels: ['high', 'xhigh'] },
     ])
     const model = 'anthropic/claude-sonnet-5.5'
     const run = async (reasoningEffort?: string) => {
@@ -238,18 +241,19 @@ describe('polza route on PiAiAdapter', () => {
         messages: [{ role: 'user', content: [{ type: 'text', text: `gateway-test:${name}:` }] }],
       } as never), alert => { alerts.push(alert) })) chunks.push(chunk)
       expect(chunks.at(-1), name).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: {
-        message, ...(status >= 400 ? { status } : {}), ...(code === undefined ? {} : { code }),
+        message: name === 'authentication' ? `${message} Номер запроса в Пользе: gen_fixture12345` : message, ...(status >= 400 ? { status } : {}), ...(code === undefined ? {} : { code }),
       } } })
+      expect(JSON.stringify(chunks), name).not.toContain(testApiKey)
       expect(alerts, name).toEqual(billing === undefined ? [] : [{ kind: billing, message, at: expect.any(Number) }])
     }))
   })
 
-  it('lists the configured models and resolves reasoning efforts', async () => {
+  it('lists models without advertising any unsupported reasoning effort', async () => {
     const llm = adapter()
     const listed = await llm.listModels('polza')
     expect(listed.map(model => model.id)).toContain('anthropic/claude-sonnet-5.5')
     const info = await llm.resolveModel('polza', 'anthropic/claude-sonnet-5.5')
-    expect(info.reasoning?.efforts.map(effort => effort.id)).toEqual(['low', 'medium', 'high'])
+    expect(info.reasoning).toBeUndefined()
     expect(info.context?.contextWindow).toBe(1_000_000)
   })
 
@@ -279,8 +283,11 @@ describe('polza route on PiAiAdapter', () => {
   })
 
   it('streams text and usage with the Polza wire dialect', async () => {
+    const llm = adapter(undefined, [
+      { name: 'anthropic', price: null, unofficial: false, supportsReasoning: true, reasoningLevels: ['high'] },
+    ])
     const chunks: StreamChunk[] = []
-    for await (const chunk of adapter().stream({
+    for await (const chunk of llm.stream({
       provider: 'polza',
       model: 'anthropic/claude-sonnet-5.5',
       reasoningEffort: 'high',

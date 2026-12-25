@@ -18,7 +18,7 @@ export async function updatePolza(
   if (!installed?.enabled) return { status: 'unsupported' }
   if (signal.aborted || !enabled()) return { status: 'idle' }
   const { updatable, update } = installed as { updatable?: boolean; update?: 'registry' | 'git' }
-  const registryUpdate = updatable ?? update === 'registry'
+  const registryUpdate = update === undefined ? updatable === true : update === 'registry'
   if (!registryUpdate) {
     if (install) return { status: 'unsupported' }
     const response = await fetch(new URL(`${encodeURIComponent(PACKAGE)}/latest`, NPM), {

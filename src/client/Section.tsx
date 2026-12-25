@@ -1,3 +1,4 @@
+import { PingCard } from './PingCard.tsx'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { Button, Input, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { formatRub } from './api.ts'
@@ -108,7 +109,7 @@ function AccountCard({ t, store, state }: { t: T; store: PolzaStore; state: Polz
           <span className="pz-dim">{t('spentToday', { amount: formatRub(key?.usageDaily ?? 0) })}</span>
         </div>
       </div>
-      {account?.errors.length ? <div className="pz-error">{account.errors.join(' · ')}</div> : null}
+      {account?.errors.length ? <div className="pz-error">{t('accountLoadError')}</div> : null}
     </div>
   )
 }
@@ -308,6 +309,7 @@ export function PolzaSection({ t, store }: { t: T; store: PolzaStore }) {
       {error ? <div className="pz-error">{error}</div> : null}
       {loading && state === null ? null : state?.signedIn ? <AccountCard t={t} store={store} state={state} /> : <SignedOut t={t} store={store} state={state} />}
       {state ? <ModelsEditor t={t} store={store} state={state} /> : null}
+      {state?.signedIn ? <PingCard t={t} store={store} models={state.models} /> : null}
       {state ? <PrefsCard t={t} store={store} state={state} /> : null}
       {state ? <UpdatesCard t={t} store={store} state={state} /> : null}
       <div className="pz-dim">{t('footer')}</div>

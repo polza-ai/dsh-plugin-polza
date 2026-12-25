@@ -5,9 +5,6 @@ import { formatPolzaPriceLabel } from './contract.ts'
 import { declaredReasoningLevels, REASONING_LEVELS } from './reasoning.ts'
 import type { ReasoningLevel } from './reasoning.ts'
 
-/** Без явного списка усилий у рассуждающей модели — стандартная тройка. */
-const DEFAULT_EFFORTS = ['low', 'medium', 'high'] as const
-
 /** Окно и потолок вывода, когда каталог их не знает. */
 export const FALLBACK_CONTEXT_WINDOW = 128_000
 export const FALLBACK_MAX_TOKENS = 32_000
@@ -43,7 +40,7 @@ export function polzaCompat(modelId: string): OpenAICompletionsCompat {
 export function thinkingLevelMap(model: PolzaCatalogModel, providerLevels?: readonly ReasoningLevel[]): ThinkingLevelMap | undefined {
   const efforts = providerLevels ?? (model.reasoningEfforts != null
     ? declaredReasoningLevels(model.reasoningEfforts, model.reasoningMandatory)
-    : model.supportsReasoning ? DEFAULT_EFFORTS : [])
+    : [])
   if (efforts.length === 0) return undefined
   const map: ThinkingLevelMap = {}
   for (const level of REASONING_LEVELS) map[level] = efforts.includes(level) ? level === 'off' ? 'none' : level : null

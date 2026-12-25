@@ -33,7 +33,8 @@ export function apply(ctx: Context): void {
     register: (ns: string, dicts: Record<string, Record<string, string>>) => () => void
     bind: (ns: string) => T
   }
-  ctx.effect(() => locale.register(NS, DICTIONARIES), 'polza: dictionaries')
+  const unregisterLocale = locale.register(NS, DICTIONARIES)
+  ctx.effect(() => unregisterLocale, 'polza: dictionaries')
   ctx.effect(() => injectCss(PACKAGE), 'polza: styles')
   const t = locale.bind(NS)
 
